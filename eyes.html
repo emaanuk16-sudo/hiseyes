@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Eyes</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      max-width: 100vw;
+      max-height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <input type="file" id="filePicker" accept="image/*" style="display:none;" />
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const filePicker = document.getElementById("filePicker");
+
+    const off = document.createElement("canvas");
+    const offCtx = off.getContext("2d", { willReadFrequently: true });
+
+    let currentImg = null;
+    let rafId = null;
+    let startTime = performance.now();
+    let scatterSeeds = [];
+
+    // Video Recording
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let isRecording = false;
+
+    window.addEventListener("click", () => {
+      if (!currentImg) filePicker.click();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      const key = e.key.toLowerCase();
+      if (key === "o") {
+        filePicker.click();
+      } else if (key === "r" && currentImg) {
+        startTime = performance.now();
+      } else if (key === "v" && currentImg) {
+        toggleRecording();
+      }
+    });
+
+    window.addEventListener("paste", (e) => {
+      const items = e.clipboardData?.items || [];
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (blob) {
+            const reader = new FileReader();
+            reader.onload = (ev) => loadImage(ev.target.result);
+            reader.readAsDataURL(blob);
+            e.preventDefault();
+            break;
+          }
+        }
+      }
+    });
+
+    filePicker.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => loadImage(ev.target.result);
+      reader.readAsDataURL(file);
+    });
+
+    function loadImage(src) {
+      cancelAnimationFrame(rafId);
+      const img = new Image();
+      img.onload = () => {
+        currentImg = img;
+        scatterSeeds = [];
+        startTime = performance.now();
+        animate();
+      };
+      img.src = src;
+    }
+
+    function toggleRecording() {
+      if (!isRecording) {
+        recordedChunks = [];
+        const stream = canvas.captureStream(30);
+        mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(recordedChunks, { type: "video/webm" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "eyes_animation.webm";
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+        mediaRecorder.start();
+        isRecording = true;
+      } else {
+        mediaRecorder.stop();
+        isRecording = false;
+      }
+    }
+
+    function animate() {
+      if (!currentImg) return;
+      const t = (performance.now() - startTime) / 1000;
+
+      // 1) Dots se aankhein banne ka intro (first 2.2 seconds)
+      let rawProgress = Math.min(1, t / 2.2);
+      const introProgress = 1 - Math.pow(1 - rawProgress, 3);
+
+      // 2) Smooth side-to-side look (intro ke baad shuru hota hai)
+      const lookFactor = Math.max(0, (t - 2.0) / 1.0);
+      const activeLook = Math.min(1, lookFactor);
+      const lookX = Math.sin(t * 0.9) * 18 * activeLook;
+      const lookY = Math.sin(t * 0.45) * 4 * activeLook;
+
+      drawFrame(currentImg, introProgress, lookX, lookY);
+      rafId = requestAnimationFrame(animate);
+    }
+
+    function drawFrame(source, introProgress, lookX, lookY) {
+      const srcW = source.naturalWidth || source.width;
+      const srcH = source.naturalHeight || source.height;
+      if (!srcW || !srcH) return;
+
+      const scale = Math.min(window.innerWidth / srcW, window.innerHeight / srcH);
+      const w = Math.max(1, Math.floor(srcW * scale));
+      const h = Math.max(1, Math.floor(srcH * scale));
+
+      canvas.width = w;
+      canvas.height = h;
+      off.width = w;
+      off.height = h;
+
+      offCtx.fillStyle = "#000000";
+      offCtx.fillRect(0, 0, w, h);
+      offCtx.filter = "contrast(1.3) saturate(1.15) brightness(1.1)";
+      const zoom = 1.08;
+      const zw = w * zoom;
+      const zh = h * zoom;
+      const ox = (w - zw) / 2 + lookX;
+      const oy = (h - zh) / 2 + lookY;
+      offCtx.drawImage(source, ox, oy, zw, zh);
+      offCtx.filter = "none";
+
+      const imgData = offCtx.getImageData(0, 0, w, h).data;
+
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, w, h);
+
+      const lineSpacing = 4;
+      const stepX = 3;
+
+      if (scatterSeeds.length === 0) {
+        for (let y = 0; y < h; y += lineSpacing) {
+          for (let x = 0; x < w; x += stepX) {
+            scatterSeeds.push({
+              sx: (Math.random() - 0.5) * w * 1.4,
+              sy: (Math.random() - 0.5) * h * 1.4
+            });
+          }
+        }
+      }
+
+      let seedIdx = 0;
+      const scatterAmount = 1 - introProgress;
+
+      for (let y = 0; y < h; y += lineSpacing) {
+        for (let x = 0; x < w; x += stepX) {
+          const seed = scatterSeeds[seedIdx++] || { sx: 0, sy: 0 };
+          const idx = (y * w + x) * 4;
+          const r = imgData[idx];
+          const g = imgData[idx + 1];
+          const b = imgData[idx + 2];
+
+          const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          if (brightness < 0.03) continue;
+
+          const lift = (1 - brightness) * 5 * introProgress;
+
+          const drawX = x + seed.sx * scatterAmount;
+          const drawY = y + lift + seed.sy * scatterAmount;
+
+          ctx.fillStyle = `rgb(${r},${g},${b})`;
+
+          if (introProgress < 0.85) {
+            const dotSize = 1.6 + scatterAmount * 1.4;
+            ctx.beginPath();
+            ctx.arc(drawX, drawY, dotSize, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const nx = Math.min(w - 1, x + stepX);
+            const idx2 = (y * w + nx) * 4;
+            const b2 = (0.299 * imgData[idx2] + 0.587 * imgData[idx2 + 1] + 0.114 * imgData[idx2 + 2]) / 255;
+            const lift2 = (1 - b2) * 5 * introProgress;
+
+            ctx.strokeStyle = `rgb(${r},${g},${b})`;
+            ctx.lineWidth = 2;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(drawX, drawY);
+            ctx.lineTo(nx + seed.sx * scatterAmount, y + lift2 + seed.sy * scatterAmount);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+  </script>
+</body>
+</html>
