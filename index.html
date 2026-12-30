@@ -35,13 +35,7 @@
     const offCtx = off.getContext("2d", { willReadFrequently: true });
 
     let currentImg = null;
-    const defaultImg = new Image();
-defaultImg.onload = () => {
-  currentImg = defaultImg;
-  if (typeof startAnimation === "function") startAnimation();
-};
-defaultImg.src = "./eyes.png";
-    let rafId = null;
+   let rafId = null;
     let startTime = performance.now();
     let scatterSeeds = [];
 
